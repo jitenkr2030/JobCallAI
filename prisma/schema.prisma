@@ -1,0 +1,404 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String?
+  role      UserRole @default(CANDIDATE)
+  status    UserStatus @default(ACTIVE)
+  emailVerified Boolean @default(false)
+  avatar    String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  company         Company?
+  interviewTemplates InterviewTemplate[]
+  accounts        Account[]
+  sessions        Session[]
+  subscription    Subscription?
+  usageRecords    UsageRecord[]
+  payments        Payment[]
+  invoices        Invoice[]
+
+  @@map("users")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+model Subscription {
+  id              String            @id @default(cuid())
+  userId          String            @unique
+  planId          String
+  status          SubscriptionStatus @default(ACTIVE)
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+  cancelAtPeriodEnd Boolean          @default(false)
+  trialEnd        DateTime?
+  metadata        Json?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan      Plan      @relation(fields: [planId], references: [id])
+  payments  Payment[]
+  invoices  Invoice[]
+
+  @@map("subscriptions")
+}
+
+model Plan {
+  id          String      @id @default(cuid())
+  name        String
+  description String?
+  price       Float
+  currency    String      @default("USD")
+  interval    PlanInterval @default(MONTHLY)
+  features    Json        // Plan features as JSON
+  isActive    Boolean     @default(true)
+  isPublic    Boolean     @default(true)
+  metadata    Json?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt()
+
+  subscriptions Subscription[]
+  @@map("plans")
+}
+
+model UsageRecord {
+  id          String   @id @default(cuid())
+  userId      String
+  feature     String   // 'interviews', 'ai_analysis', 'resume_reviews', etc.
+  usage       Int      // Usage count
+  period      String   // '2024-01', '2024-01-15', etc.
+  metadata    Json?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt()
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, feature, period])
+  @@map("usage_records")
+}
+
+model Payment {
+  id              String        @id @default(cuid())
+  userId          String
+  subscriptionId  String?
+  amount          Float
+  currency        String        @default("USD")
+  status          PaymentStatus @default(PENDING)
+  provider        String        @default("stripe")
+  providerId      String?       // Stripe payment intent ID
+  description     String?
+  metadata        Json?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt()
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id])
+  invoices     Invoice[]
+
+  @@map("payments")
+}
+
+model Invoice {
+  id          String   @id @default(cuid())
+  userId      String
+  paymentId   String?
+  subscriptionId String?
+  amount      Float
+  currency    String   @default("USD")
+  status      InvoiceStatus @default(DRAFT)
+  description String?
+  dueDate     DateTime?
+  paidAt      DateTime?
+  metadata    Json?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt()
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  payment      Payment?      @relation(fields: [paymentId], references: [id])
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id])
+
+  @@map("invoices")
+}
+
+model Company {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  plan        String?  // Plan reference, not a direct relation
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  adminId     String   @unique
+  admin       User     @relation(fields: [adminId], references: [id])
+  candidates  Candidate[]
+  interviews  Interview[]
+  reports     Report[]
+  interviewTemplates InterviewTemplate[]
+
+  @@map("companies")
+}
+
+model Candidate {
+  id          String   @id @default(cuid())
+  name        String
+  email       String   @unique
+  phone       String?
+  resumeUrl   String?
+  experience  Int?     // Years of experience
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  companyId   String
+  company     Company  @relation(fields: [companyId], references: [id])
+  interviews  Interview[]
+  reports     Report[]
+
+  @@map("candidates")
+}
+
+model InterviewTemplate {
+  id          String   @id @default(cuid())
+  title       String
+  description String?
+  role        String   // Job role
+  difficulty  Difficulty @default(MEDIUM)
+  topics      String   // JSON array of topics (e.g., '["Python", "HR", "Sales"]')
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  companyId   String
+  company     Company  @relation(fields: [companyId], references: [id])
+  createdBy   String
+  creator     User     @relation(fields: [createdBy], references: [id])
+  questions   Question[]
+  interviews  Interview[]
+
+  @@map("interview_templates")
+}
+
+model Question {
+  id          String   @id @default(cuid())
+  text        String
+  type        QuestionType @default(TECHNICAL)
+  category    String   // e.g., "Python", "Behavioral", "Problem Solving"
+  difficulty  Difficulty @default(MEDIUM)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  templateId  String
+  template    InterviewTemplate @relation(fields: [templateId], references: [id])
+  answers     Answer[]
+
+  @@map("questions")
+}
+
+model Interview {
+  id          String   @id @default(cuid())
+  status      InterviewStatus @default(SCHEDULED)
+  scheduledAt DateTime?
+  startedAt   DateTime?
+  completedAt DateTime?
+  duration    Int?     // Duration in seconds
+  callType    CallType @default(WEBRTC)
+  callId      String?  // External call ID (Twilio/WebRTC)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  candidateId String
+  candidate   Candidate @relation(fields: [candidateId], references: [id])
+  companyId   String
+  company     Company  @relation(fields: [companyId], references: [id])
+  templateId  String
+  template    InterviewTemplate @relation(fields: [templateId], references: [id])
+  answers     Answer[]
+  report      Report?
+
+  @@map("interviews")
+}
+
+model Answer {
+  id          String   @id @default(cuid())
+  transcript  String
+  audioUrl    String?
+  confidence  Float?   // ASR confidence score (0-1)
+  emotion     String?  // Detected emotion
+  clarity     Float?   // Clarity score (0-100)
+  duration    Int?     // Answer duration in seconds
+  keywords    String?  // JSON array of detected relevant keywords
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  questionId  String
+  question    Question @relation(fields: [questionId], references: [id])
+  interviewId String
+  interview   Interview @relation(fields: [interviewId], references: [id])
+
+  @@map("answers")
+}
+
+model Report {
+  id            String   @id @default(cuid())
+  overallScore  Int      // 0-100
+  technicalScore Int     // 0-100
+  softSkills    Json     // JSON object with confidence, clarity, emotion_control scores
+  strengths     String?  // JSON array of strengths
+  weaknesses    String?  // JSON array of weaknesses
+  summary       String
+  recommendations String
+  nextSteps     String
+  transcript    String?  // Full interview transcript
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Relations
+  interviewId   String   @unique
+  interview     Interview @relation(fields: [interviewId], references: [id])
+  candidateId   String
+  candidate     Candidate @relation(fields: [candidateId], references: [id])
+  companyId     String
+  company       Company  @relation(fields: [companyId], references: [id])
+
+  @@map("reports")
+}
+
+// Enums
+enum UserRole {
+  SUPER_ADMIN
+  COMPANY_ADMIN
+  HR_MANAGER
+  RECRUITER
+  INTERVIEWER
+  MANAGER
+  CANDIDATE
+  STUDENT
+  MENTOR
+  ENTERPRISE_ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+  PENDING
+  DELETED
+}
+
+enum PlanInterval {
+  MONTHLY
+  YEARLY
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  CANCELLED
+  EXPIRED
+  PENDING
+  TRIAL
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+  REFUNDED
+}
+
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  PAID
+  OVERDUE
+  CANCELLED
+  REFUNDED
+}
+
+enum Difficulty {
+  EASY
+  MEDIUM
+  HARD
+}
+
+enum QuestionType {
+  TECHNICAL
+  BEHAVIORAL
+  SITUATIONAL
+  PROBLEM_SOLVING
+}
+
+enum InterviewStatus {
+  SCHEDULED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  FAILED
+}
+
+enum CallType {
+  PSTN
+  WEBRTC
+  BROWSER
+}
